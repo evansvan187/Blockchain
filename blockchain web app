@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Personal Blockchain Ledger</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.fonts.io/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117; /* Dark background */
+        }
+        .block-card {
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1), 0 0 10px rgba(47, 128, 237, 0.5); /* Blue glow */
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .block-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 8px -1px rgba(47, 128, 237, 0.3), 0 4px 6px -2px rgba(47, 128, 237, 0.2);
+        }
+        .valid-hash {
+            color: #10b981; /* Emerald green */
+        }
+        .invalid-hash {
+            color: #ef4444; /* Red */
+            animation: pulse-red 1s infinite;
+        }
+        @keyframes pulse-red {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        /* Custom scrollbar for blocks container */
+        .blocks-container::-webkit-scrollbar {
+            width: 8px;
+        }
+        .blocks-container::-webkit-scrollbar-thumb {
+            background-color: #2563eb;
+            border-radius: 10px;
+        }
+        .blocks-container::-webkit-scrollbar-track {
+            background-color: #1f2937;
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4 sm:p-8 flex items-center justify-center">
+
+    <div class="w-full max-w-5xl bg-gray-800 rounded-xl p-6 md:p-10 shadow-2xl">
+        <h1 class="text-3xl sm:text-4xl font-extrabold text-white mb-2 tracking-tight flex items-center">
+            <svg class="w-8 h-8 mr-3 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10m0 0h16m-4-4l-4 4m0-4l4 4m-4-4l4-4m0-4v10m-4-4l-4 4m0-4l4 4m-4-4l4-4m0 0l-4-4m4 4v-4"></path></svg>
+            Personal Blockchain Ledger
+        </h1>
+        <p class="text-gray-400 mb-6 text-sm">A persistent Proof-of-Work chain using SHA-256 and Firestore. User ID: <span id="user-id" class="text-blue-400 font-mono text-xs">Loading...</span></p>
+
+        <!-- Status & Controls -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+            <!-- Mining Control -->
+            <div class="bg-gray-700 p-5 rounded-lg border-2 border-blue-600/50">
+                <h2 class="text-xl font-semibold text-blue-300 mb-3">Mine New Block</h2>
+                <button id="mine-button"
+                        class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg transition duration-150 ease-in-out disabled:opacity-50"
+                        disabled>
+                    Start Mining (PoW)
+                </button>
+                <div id="mining-status" class="mt-3 text-sm text-gray-400 text-center hidden">
+                    <span class="animate-spin inline-block mr-2 text-blue-400">&#9696;</span> Mining in progress...
+                </div>
+            </div>
+
+            <!-- Transaction/Data Input -->
+            <div class="bg-gray-700 p-5 rounded-lg border-2 border-gray-600">
+                <h2 class="text-xl font-semibold text-white mb-3">Add Data</h2>
+                <input type="text" id="transaction-data" placeholder="Enter transaction data (e.g., Alice sends Bob 5 coins)"
+                       class="w-full p-3 mb-3 bg-gray-600 border border-gray-500 rounded-lg text-white focus:ring-blue-500 focus:border-blue-500" />
+                <button id="add-data-button"
+                        class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-4 rounded-lg transition duration-150 ease-in-out disabled:opacity-50">
+                    Queue Transaction
+                </button>
+                <p id="data-status" class="mt-3 text-sm text-gray-400">Current Pending Data: None</p>
+            </div>
+
+            <!-- Chain Status -->
+            <div id="chain-validation-card" class="bg-gray-700 p-5 rounded-lg border-2 border-green-500/50">
+                <h2 class="text-xl font-semibold text-white mb-3">Chain Health</h2>
+                <p class="text-4xl font-extrabold" id="chain-length">0</p>
+                <p class="text-lg text-gray-300">Blocks</p>
+                <p id="chain-status-text" class="mt-3 text-sm font-bold text-green-400">Status: Loading...</p>
+            </div>
+        </div>
+
+        <!-- Blockchain Visualization -->
+        <div class="blocks-container overflow-y-scroll max-h-[60vh] p-4 bg-gray-900 rounded-lg border border-gray-700">
+            <h2 class="text-2xl font-semibold text-white mb-4">Chain Blocks (Tamper to Invalidate)</h2>
+            <div id="blockchain-visualizer" class="space-y-4">
+                <!-- Blocks will be rendered here -->
+                <p id="loading-message" class="text-center text-gray-500 py-12">Initializing Firebase and loading chain...</p>
+            </div>
+        </div>
+
+        <p class="mt-6 text-xs text-gray-500 text-center">Note: This ledger is persistent for your user ID only. The Proof-of-Work difficulty is low ('0000') for quick interaction.</p>
+    </div>
+
+    <!-- Firebase and Application Logic -->
+    <script type="module">
+        // --- Firebase Setup (MANDATORY GLOBALS) ---
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, getDoc, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // IMPORTANT: Use the canvas-provided global variables
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth;
+        let userId = 'loading';
+        let isAuthReady = false;
+        
+        // --- Blockchain State ---
+        let chain = [];
+        let pendingTransactions = [];
+        const DIFFICULTY = 4; // Number of leading zeros required (e.g., '0000')
+
+        // --- Utility Functions ---
+
+        /**
+         * Calculates the SHA-256 hash of a JavaScript object.
+         * Note: This function uses the browser's crypto API and is asynchronous.
+         */
+        async function calculateHash(data) {
+            // Ensure the data is a consistent string representation
+            const dataString = JSON.stringify(data, Object.keys(data).sort());
+            const encoder = new TextEncoder();
+            const dataBuffer = encoder.encode(dataString);
+            
+            const hashBuffer = await crypto.subtle.digest('SHA-256', dataBuffer);
+            const hashArray = Array.from(new Uint8Array(hashBuffer));
+            const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+            
+            return hashHex;
+        }
+
+        /**
+         * Simple Proof-of-Work: finds a nonce that makes the block's hash meet the difficulty target.
+         */
+        async function proofOfWork(block, difficulty) {
+            const target = '0'.repeat(difficulty);
+            let nonce = 0;
+            let hash = '';
+            
+            // Loop until a valid hash is found
+            while (hash.substring(0, difficulty) !== target) {
+                nonce++;
+                // Add the nonce to the block data temporarily for hashing
+                const dataToHash = {
+                    ...block,
+                    nonce: nonce
+                };
+                hash = await calculateHash(dataToHash);
+            }
+            
+            return { nonce, hash };
+        }
+
+        // --- Core Blockchain Logic ---
+
+        /**
+         * Creates a new block and adds it to the chain after PoW.
+         */
+        async function mineNewBlock() {
+            if (!isAuthReady) {
+                console.error("Authentication not ready.");
+                return;
+            }
+
+            const mineButton = document.getElementById('mine-button');
+            const miningStatus = document.getElementById('mining-status');
+            
+            if (mineButton) mineButton.disabled = true;
+            if (miningStatus) miningStatus.classList.remove('hidden');
+
+            try {
+                const lastBlock = chain[chain.length - 1];
+                const previousHash = lastBlock ? lastBlock.hash : '0';
+
+                // Create the block structure for mining
+                const newBlock = {
+                    index: chain.length + 1,
+                    timestamp: Date.now(),
+                    data: pendingTransactions.length > 0 ? pendingTransactions.join(' | ') : 'No Transactions',
+                    previousHash: previousHash,
+                    nonce: 0, // Placeholder for the nonce found by PoW
+                    hash: '' // Placeholder for the final hash
+                };
+
+                // Run Proof-of-Work
+                console.log(`Starting Proof-of-Work for Block #${newBlock.index}...`);
+                const { nonce, hash } = await proofOfWork(newBlock, DIFFICULTY);
+                
+                // Finalize the block
+                newBlock.nonce = nonce;
+                newBlock.hash = hash;
+
+                // Add to the local chain
+                chain.push(newBlock);
+                pendingTransactions = []; // Clear pending transactions
+
+                console.log(`Block #${newBlock.index} successfully mined! Hash: ${hash}`);
+                
+                // Persist the chain to Firestore
+                await saveChain(chain);
+
+            } catch (error) {
+                console.error("Mining failed:", error);
+                
+            } finally {
+                if (mineButton) mineButton.disabled = false;
+                if (miningStatus) miningStatus.classList.add('hidden');
+            }
+        }
+
+        /**
+         * Adds a transaction to the pending list.
+         */
+        function addTransaction(data) {
+            if (data.trim() === "") {
+                return;
+            }
+            pendingTransactions.push(data.trim());
+            document.getElementById('transaction-data').value = '';
+            updateDataStatus();
+        }
+
+        /**
+         * Validates the entire chain by checking hashes and PoW for every block.
+         */
+        async function validateChain() {
+            let isValid = true;
+            let firstBrokenIndex = -1;
+
+            // Start from the second block (index 1) as the genesis block is always valid
+            for (let i = 1; i < chain.length; i++) {
+                const currentBlock = chain[i];
+                const previousBlock = chain[i - 1];
+
+                // 1. Check Previous Hash Linkage
+                const actualPreviousHash = previousBlock.hash;
+                const expectedPreviousHash = currentBlock.previousHash;
+                
+                if (expectedPreviousHash !== actualPreviousHash) {
+                    isValid = false;
+                    firstBrokenIndex = i;
+                    console.error(`Chain broken at Block ${i}: Previous hash mismatch.`);
+                    break;
+                }
+
+                // 2. Check current block's integrity (recalculate its hash)
+                const dataToHash = {
+                    index: currentBlock.index,
+                    timestamp: currentBlock.timestamp,
+                    data: currentBlock.data,
+                    previousHash: currentBlock.previousHash,
+                    nonce: currentBlock.nonce,
+                };
+
+                const calculatedHash = await calculateHash(dataToHash);
+
+                if (calculatedHash !== currentBlock.hash) {
+                    isValid = false;
+                    firstBrokenIndex = i;
+                    console.error(`Chain broken at Block ${i}: Block content tampered.`);
+                    break;
+                }
+
+                // 3. Check Proof-of-Work integrity (check leading zeros)
+                if (calculatedHash.substring(0, DIFFICULTY) !== '0'.repeat(DIFFICULTY)) {
+                    isValid = false;
+                    firstBrokenIndex = i;
+                    console.error(`Chain broken at Block ${i}: Invalid PoW.`);
+                    break;
+                }
+            }
+
+            renderChain(firstBrokenIndex);
+            updateChainStatus(isValid);
+            return isValid;
+        }
+        
+        // --- UI Rendering and Updates ---
+
+        function updateDataStatus() {
+            const statusEl = document.getElementById('data-status');
+            if (pendingTransactions.length === 0) {
+                if (statusEl) statusEl.textContent = 'Current Pending Data: None';
+            } else {
+                if (statusEl) statusEl.textContent = `Pending Data: ${pendingTransactions.length} items.`;
+            }
+        }
+
+        function updateChainStatus(isValid) {
+            const statusTextEl = document.getElementById('chain-status-text');
+            const statusCardEl = document.getElementById('chain-validation-card');
+            const chainLengthEl = document.getElementById('chain-length');
+
+            if (chainLengthEl) chainLengthEl.textContent = chain.length;
+            
+            if (isValid) {
+                if (statusTextEl) {
+                    statusTextEl.textContent = 'Status: Valid & Immutable';
+                    statusTextEl.classList.remove('text-red-400');
+                    statusTextEl.classList.add('text-green-400');
+                }
+                if (statusCardEl) {
+                    statusCardEl.classList.remove('border-red-500/50');
+                    statusCardEl.classList.add('border-green-500/50');
+                }
+            } else {
+                if (statusTextEl) {
+                    statusTextEl.textContent = 'Status: CHAIN BROKEN!';
+                    statusTextEl.classList.remove('text-green-400');
+                    statusTextEl.classList.add('text-red-400');
+                }
+                if (statusCardEl) {
+                    statusCardEl.classList.remove('border-green-500/50');
+                    statusCardEl.classList.add('border-red-500/50');
+                }
+            }
+        }
+
+        /**
+         * Renders the chain to the DOM and attaches listeners for content editing.
+         */
+        function renderChain(brokenIndex = -1) {
+            const container = document.getElementById('blockchain-visualizer');
+            if (!container) return; // Defensive check
+
+            container.innerHTML = ''; // Clear previous view
+
+            if (chain.length === 0) {
+                container.innerHTML = '<p class="text-center text-gray-500 py-12">The chain is empty. Mine the first (Genesis) Block!</p>';
+                return;
+            }
+
+            chain.forEach((block, index) => {
+                const isBroken = index >= brokenIndex && brokenIndex !== -1;
+                const prevHashClass = isBroken ? 'invalid-hash font-extrabold' : 'valid-hash';
+
+                const blockEl = document.createElement('div');
+                blockEl.className = `block-card p-4 rounded-lg bg-gray-700 shadow-md ${isBroken ? 'border-4 border-red-500' : 'border-2 border-gray-600'}`;
+                
+                const timestamp = new Date(block.timestamp).toLocaleString();
+
+                blockEl.innerHTML = `
+                    <div class="flex justify-between items-center border-b pb-2 mb-2 border-gray-600">
+                        <span class="text-2xl font-bold text-blue-400">Block #${block.index}</span>
+                        <span class="text-sm text-gray-400">${timestamp}</span>
+                    </div>
+                    
+                    <div class="mt-2 text-sm space-y-1">
+                        <div class="flex">
+                            <span class="text-gray-400 w-32 font-medium">Previous Hash:</span>
+                            <code class="break-all font-mono text-xs ${prevHashClass}">${block.previousHash}</code>
+                        </div>
+                        <div class="flex items-start">
+                            <span class="text-gray-400 w-32 font-medium pt-1">Hash:</span>
+                            <div>
+                                <code class="break-all font-mono text-xs text-yellow-400">${block.hash}</code>
+                                ${isBroken ? '<span class="text-xs font-bold text-red-500 block mt-1">❌ HASH MISMATCH (Tampered)</span>' : ''}
+                            </div>
+                        </div>
+                        <div class="flex">
+                            <span class="text-gray-400 w-32 font-medium">Nonce (Proof):</span>
+                            <span class="font-mono text-sm text-indigo-400">${block.nonce}</span>
+                        </div>
+                        <div class="mt-3">
+                            <span class="text-gray-400 font-medium block mb-1">Data (Edit me to see the chain break):</span>
+                            <textarea
+                                id="data-${block.index}"
+                                class="w-full bg-gray-800 text-white p-2 rounded-md font-mono text-xs resize-none border ${isBroken ? 'border-red-500' : 'border-gray-600'}"
+                                rows="3"
+                                data-index="${index}"
+                               >${block.data}</textarea>
+                        </div>
+                    </div>
+                `;
+                container.appendChild(blockEl);
+
+                // Attach event listener for manual data tampering (to demonstrate immutability)
+                const dataInput = document.getElementById(`data-${block.index}`);
+                if (dataInput) {
+                    dataInput.addEventListener('input', (e) => handleDataChange(e, index));
+                }
+            });
+        }
+        
+        /**
+         * Handles manual change to block data to trigger validation.
+         */
+        function handleDataChange(event, index) {
+            const newContent = event.target.value;
+            // Update the local chain object
+            chain[index].data = newContent;
+            // The validation automatically fails when the calculated hash (from new data)
+            // does not match the stored hash.
+            validateChain();
+        }
+
+        // --- Firestore Persistence ---
+
+        // CORRECTED: Using the private, user-specific path which is guaranteed by security rules for authenticated users.
+        const CHAIN_DOC_PATH = (uid) => `artifacts/${appId}/users/${uid}/blockchain_data/chain`;
+
+        /**
+         * Saves the current chain state to Firestore.
+         */
+        async function saveChain(currentChain) {
+            if (!db || !userId || !isAuthReady) return;
+            try {
+                // IMPORTANT: Stringify complex data like the whole chain array for safety
+                await setDoc(doc(db, CHAIN_DOC_PATH(userId)), {
+                    chain: JSON.stringify(currentChain),
+                    last_updated: Date.now()
+                });
+                console.log("Chain saved to Firestore.");
+            } catch (error) {
+                console.error("Error saving chain:", error);
+            }
+        }
+
+        /**
+         * Sets up the real-time listener for the blockchain state.
+         */
+        function setupChainListener() {
+            if (!db || !userId || !isAuthReady) return;
+
+            const docRef = doc(db, CHAIN_DOC_PATH(userId));
+            
+            // Listen for real-time updates to the blockchain document
+            onSnapshot(docRef, async (docSnap) => {
+                // DEFENSIVE CHECKS ADDED: Ensure elements exist before manipulating them
+                const loadingMessageEl = document.getElementById('loading-message');
+                const mineButtonEl = document.getElementById('mine-button');
+                const addDataButtonEl = document.getElementById('add-data-button');
+
+                if (loadingMessageEl) loadingMessageEl.style.display = 'none';
+                if (mineButtonEl) mineButtonEl.disabled = false;
+                if (addDataButtonEl) addDataButtonEl.disabled = false;
+
+
+                if (docSnap.exists()) {
+                    try {
+                        const data = docSnap.data();
+                        // Parse the stored JSON string back into a JavaScript array
+                        const loadedChain = JSON.parse(data.chain);
+                        
+                        // Only update if the loaded chain is different (to avoid unnecessary re-renders)
+                        if (JSON.stringify(loadedChain) !== JSON.stringify(chain)) {
+                            chain = loadedChain;
+                            await validateChain(); // Validate and render the new chain
+                        }
+                    } catch (e) {
+                        console.error("Error parsing or validating loaded chain:", e);
+                        // Fallback: If parsing fails, start a fresh chain
+                        initializeGenesisBlock();
+                    }
+                } else {
+                    // Document doesn't exist, start a fresh chain with a genesis block
+                    initializeGenesisBlock();
+                }
+            }, (error) => {
+                console.error("Error setting up Firestore listener:", error);
+            });
+        }
+        
+        /**
+         * Initializes the chain with the first block.
+         */
+        async function initializeGenesisBlock() {
+             // Only create if the local chain is empty (which happens if Firestore doc is missing)
+             if (chain.length === 0) {
+                const genesisBlock = {
+                    index: 1,
+                    timestamp: Date.now(),
+                    data: 'Genesis Block - First Block in Chain',
+                    previousHash: '0',
+                    nonce: 100,
+                    // Re-calculate hash to ensure timestamp is correct
+                    hash: await calculateHash({
+                        index: 1,
+                        timestamp: Date.now(),
+                        data: 'Genesis Block - First Block in Chain',
+                        previousHash: '0',
+                        nonce: 100
+                    })
+                };
+                chain = [genesisBlock];
+                await saveChain(chain);
+                await validateChain();
+                console.log("Genesis block created and saved.");
+            }
+        }
+
+        // --- Initialization and Event Handlers ---
+
+        /**
+         * Main application setup.
+         */
+        async function initApp() {
+            try {
+                // Initialize Firebase
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                setLogLevel('error'); // Set log level to reduce console noise
+
+                // 1. Handle Authentication
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) {
+                        userId = user.uid;
+                    } else {
+                        // Sign in anonymously if no user is found
+                        await signInAnonymously(auth);
+                        userId = auth.currentUser.uid;
+                    }
+
+                    const userIdEl = document.getElementById('user-id');
+                    if (userIdEl) userIdEl.textContent = userId;
+                    
+                    isAuthReady = true;
+                    
+                    // 2. Setup Chain Listener once auth is complete
+                    setupChainListener();
+                });
+
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                }
+
+            } catch (error) {
+                console.error("Firebase Initialization or Auth Failed:", error);
+                const loadingMessageEl = document.getElementById('loading-message');
+                if (loadingMessageEl) loadingMessageEl.textContent = "Initialization failed. Check console for details.";
+            }
+
+            // 3. Setup UI Event Listeners
+            const mineButton = document.getElementById('mine-button');
+            const addDataButton = document.getElementById('add-data-button');
+
+            if (mineButton) mineButton.addEventListener('click', mineNewBlock);
+            if (addDataButton) {
+                addDataButton.addEventListener('click', () => {
+                    const dataInput = document.getElementById('transaction-data');
+                    if (dataInput) addTransaction(dataInput.value);
+                });
+            }
+            updateDataStatus();
+        }
+
+        initApp();
+
+    </script>
+</body>
+</html>
